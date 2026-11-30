@@ -2,6 +2,7 @@ package cl.duoc.mpazpro.controller;
 
 import cl.duoc.mpazpro.dto.CambioEstadoRequest;
 import cl.duoc.mpazpro.dto.ContenidoRequest;
+import cl.duoc.mpazpro.dto.RespuestaRequest;
 import cl.duoc.mpazpro.model.Contenido;
 import cl.duoc.mpazpro.model.EstadoContenido;
 import cl.duoc.mpazpro.repository.ContenidoRepository;
@@ -32,6 +33,8 @@ public class ContenidoController {
     private static final Set<String> ASIGNATURAS =
             Set.of("lenguaje", "matematica", "ciencias", "historia");
 
+    private static final Set<String> LETRAS = Set.of("A", "B", "C");
+
     private static final Path CARPETA_ARCHIVOS = Path.of("uploads");
 
     private final ContenidoRepository repositorio;
@@ -50,25 +53,21 @@ public class ContenidoController {
                     List.of(EstadoContenido.AUTORIZADO, EstadoContenido.PUBLICADO),
                     auth.getName());
         }
-        return repositorio.findByEstado(EstadoContenido.PUBLICADO);
+        // El estudiante ve solo lo publicado y nunca la respuesta correcta
+        return repositorio.findByEstado(EstadoContenido.PUBLICADO).stream()
+                .map(Contenido::copiaSinRespuesta)
+                .toList();
     }
 
     @PostMapping
     public ResponseEntity<?> crear(@RequestBody ContenidoRequest d, Authentication auth) {
-        if (d.asignaturaId() == null || !ASIGNATURAS.contains(d.asignaturaId())
-                || vacio(d.unidad()) || vacio(d.descripcionOA()) || vacio(d.explicacion())
-                || vacio(d.tituloActividad()) || vacio(d.pregunta())) {
-            return error(HttpStatus.BAD_REQUEST, "Faltan datos obligatorios del contenido");
+        String problema = validar(d);
+        if (problema != null) {
+            return error(HttpStatus.BAD_REQUEST, problema);
         }
 
         Contenido c = new Contenido();
-        c.setAsignaturaId(d.asignaturaId());
-        c.setUnidad(d.unidad().trim());
-        c.setCodigoOA(d.codigoOA() == null ? "" : d.codigoOA().trim());
-        c.setDescripcionOA(d.descripcionOA().trim());
-        c.setExplicacion(d.explicacion().trim());
-        c.setTituloActividad(d.tituloActividad().trim());
-        c.setPregunta(d.pregunta().trim());
+        aplicarDatos(c, d);
         c.setAutorCorreo(auth.getName());
 
         if (tieneRol(auth, "docente")) {
@@ -92,19 +91,12 @@ public class ContenidoController {
         if (c.getEstado() != EstadoContenido.BORRADOR && c.getEstado() != EstadoContenido.RECHAZADO) {
             return error(HttpStatus.CONFLICT, "Solo se puede editar un borrador o un contenido rechazado");
         }
-        if (d.asignaturaId() == null || !ASIGNATURAS.contains(d.asignaturaId())
-                || vacio(d.unidad()) || vacio(d.descripcionOA()) || vacio(d.explicacion())
-                || vacio(d.tituloActividad()) || vacio(d.pregunta())) {
-            return error(HttpStatus.BAD_REQUEST, "Faltan datos obligatorios del contenido");
+        String problema = validar(d);
+        if (problema != null) {
+            return error(HttpStatus.BAD_REQUEST, problema);
         }
 
-        c.setAsignaturaId(d.asignaturaId());
-        c.setUnidad(d.unidad().trim());
-        c.setCodigoOA(d.codigoOA() == null ? "" : d.codigoOA().trim());
-        c.setDescripcionOA(d.descripcionOA().trim());
-        c.setExplicacion(d.explicacion().trim());
-        c.setTituloActividad(d.tituloActividad().trim());
-        c.setPregunta(d.pregunta().trim());
+        aplicarDatos(c, d);
         c.setEstado(EstadoContenido.BORRADOR);
         c.setObservacion("");
         c.setActualizado(ahora());
@@ -144,6 +136,28 @@ public class ContenidoController {
         c.setObservacion(d.observacion() == null ? "" : d.observacion().trim());
         c.setActualizado(ahora());
         return ResponseEntity.ok(repositorio.save(c));
+    }
+
+    // ---------- Evaluación: el servidor corrige ----------
+
+    @PostMapping("/{id}/responder")
+    public ResponseEntity<?> responder(@PathVariable Long id, @RequestBody RespuestaRequest d) {
+        Contenido c = repositorio.findById(id).orElse(null);
+        if (c == null || c.getEstado() != EstadoContenido.PUBLICADO) {
+            return error(HttpStatus.NOT_FOUND, "Contenido no disponible");
+        }
+        if (c.getRespuestaCorrecta() == null) {
+            return error(HttpStatus.CONFLICT, "Este contenido no tiene evaluación");
+        }
+        if (d.opcion() == null || !LETRAS.contains(d.opcion())) {
+            return error(HttpStatus.BAD_REQUEST, "La opción debe ser A, B o C");
+        }
+
+        boolean correcta = c.getRespuestaCorrecta().equals(d.opcion());
+        return ResponseEntity.ok(Map.of(
+                "correcta", correcta,
+                "respuestaCorrecta", c.getRespuestaCorrecta()
+        ));
     }
 
     // ---------- Archivos adjuntos (imagen o audio) ----------
@@ -221,7 +235,49 @@ public class ContenidoController {
                 .body(new FileSystemResource(ruta));
     }
 
-    // ---------- Utilidades ----------
+    // ---------- Validación y utilidades ----------
+
+    private String validar(ContenidoRequest d) {
+        if (d.asignaturaId() == null || !ASIGNATURAS.contains(d.asignaturaId())
+                || vacio(d.unidad()) || vacio(d.descripcionOA()) || vacio(d.explicacion())
+                || vacio(d.tituloActividad()) || vacio(d.pregunta())) {
+            return "Faltan datos obligatorios del contenido";
+        }
+
+        boolean traeAlternativas = !vacio(d.opcionA()) || !vacio(d.opcionB())
+                || !vacio(d.opcionC()) || !vacio(d.respuestaCorrecta());
+        if (traeAlternativas) {
+            if (vacio(d.opcionA()) || vacio(d.opcionB()) || vacio(d.opcionC())) {
+                return "Debes ingresar las tres alternativas";
+            }
+            if (d.respuestaCorrecta() == null || !LETRAS.contains(d.respuestaCorrecta())) {
+                return "La respuesta correcta debe ser A, B o C";
+            }
+        }
+        return null;
+    }
+
+    private void aplicarDatos(Contenido c, ContenidoRequest d) {
+        c.setAsignaturaId(d.asignaturaId());
+        c.setUnidad(d.unidad().trim());
+        c.setCodigoOA(d.codigoOA() == null ? "" : d.codigoOA().trim());
+        c.setDescripcionOA(d.descripcionOA().trim());
+        c.setExplicacion(d.explicacion().trim());
+        c.setTituloActividad(d.tituloActividad().trim());
+        c.setPregunta(d.pregunta().trim());
+
+        if (vacio(d.opcionA())) {
+            c.setOpcionA(null);
+            c.setOpcionB(null);
+            c.setOpcionC(null);
+            c.setRespuestaCorrecta(null);
+        } else {
+            c.setOpcionA(d.opcionA().trim());
+            c.setOpcionB(d.opcionB().trim());
+            c.setOpcionC(d.opcionC().trim());
+            c.setRespuestaCorrecta(d.respuestaCorrecta());
+        }
+    }
 
     private String extension(String nombre) {
         if (nombre == null) {

@@ -50,7 +50,46 @@ public class Contenido {
     private String archivoTipo;
     private String archivoRuta;
 
+    // Evaluación: tres alternativas y la correcta (A, B o C)
+    @Column(length = 300)
+    private String opcionA;
+
+    @Column(length = 300)
+    private String opcionB;
+
+    @Column(length = 300)
+    private String opcionC;
+
+    @Column(length = 1)
+    private String respuestaCorrecta;
+
     public Contenido() {}
+
+    /** Copia para estudiantes: igual al contenido pero sin la respuesta correcta. */
+    public Contenido copiaSinRespuesta() {
+        Contenido c = new Contenido();
+        c.id = id;
+        c.asignaturaId = asignaturaId;
+        c.unidad = unidad;
+        c.codigoOA = codigoOA;
+        c.descripcionOA = descripcionOA;
+        c.explicacion = explicacion;
+        c.tituloActividad = tituloActividad;
+        c.pregunta = pregunta;
+        c.estado = estado;
+        c.observacion = observacion;
+        c.autorCorreo = autorCorreo;
+        c.autorPerfil = autorPerfil;
+        c.actualizado = actualizado;
+        c.archivoNombre = archivoNombre;
+        c.archivoTipo = archivoTipo;
+        c.archivoRuta = archivoRuta;
+        c.opcionA = opcionA;
+        c.opcionB = opcionB;
+        c.opcionC = opcionC;
+        c.respuestaCorrecta = null;
+        return c;
+    }
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
@@ -99,4 +138,16 @@ public class Contenido {
 
     public String getArchivoRuta() { return archivoRuta; }
     public void setArchivoRuta(String archivoRuta) { this.archivoRuta = archivoRuta; }
+
+    public String getOpcionA() { return opcionA; }
+    public void setOpcionA(String opcionA) { this.opcionA = opcionA; }
+
+    public String getOpcionB() { return opcionB; }
+    public void setOpcionB(String opcionB) { this.opcionB = opcionB; }
+
+    public String getOpcionC() { return opcionC; }
+    public void setOpcionC(String opcionC) { this.opcionC = opcionC; }
+
+    public String getRespuestaCorrecta() { return respuestaCorrecta; }
+    public void setRespuestaCorrecta(String respuestaCorrecta) { this.respuestaCorrecta = respuestaCorrecta; }
 }

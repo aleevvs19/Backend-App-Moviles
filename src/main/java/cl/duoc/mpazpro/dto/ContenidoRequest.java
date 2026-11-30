@@ -7,5 +7,9 @@ public record ContenidoRequest(
         String descripcionOA,
         String explicacion,
         String tituloActividad,
-        String pregunta
+        String pregunta,
+        String opcionA,
+        String opcionB,
+        String opcionC,
+        String respuestaCorrecta
 ) {}

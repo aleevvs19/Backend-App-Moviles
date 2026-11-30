@@ -29,6 +29,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/auth/**", "/api/salud").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/contenidos").hasAnyRole("docente", "utp")
                 .requestMatchers(HttpMethod.POST, "/api/contenidos/*/archivo").hasAnyRole("docente", "utp")
+                .requestMatchers(HttpMethod.POST, "/api/contenidos/*/responder").hasRole("estudiante")
                 .requestMatchers(HttpMethod.PUT, "/api/contenidos/*/estado").hasRole("utp")
                 .requestMatchers(HttpMethod.PUT, "/api/contenidos/*").hasRole("utp")
                 .anyRequest().authenticated())
