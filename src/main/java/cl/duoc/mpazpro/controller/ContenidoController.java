@@ -4,9 +4,11 @@ import cl.duoc.mpazpro.dto.CambioEstadoRequest;
 import cl.duoc.mpazpro.dto.ContenidoRequest;
 import cl.duoc.mpazpro.dto.PreguntaRequest;
 import cl.duoc.mpazpro.dto.RespuestaRequest;
+import cl.duoc.mpazpro.model.Asignacion;
 import cl.duoc.mpazpro.model.Contenido;
 import cl.duoc.mpazpro.model.EstadoContenido;
 import cl.duoc.mpazpro.model.Pregunta;
+import cl.duoc.mpazpro.repository.AsignacionRepository;
 import cl.duoc.mpazpro.repository.ContenidoRepository;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.HttpHeaders;
@@ -21,6 +23,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -28,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/contenidos")
@@ -43,9 +47,22 @@ public class ContenidoController {
     private static final Path CARPETA_ARCHIVOS = Path.of("uploads");
 
     private final ContenidoRepository repositorio;
+    private final AsignacionRepository asignaciones;
 
-    public ContenidoController(ContenidoRepository repositorio) {
+    public ContenidoController(ContenidoRepository repositorio,
+                               AsignacionRepository asignaciones) {
         this.repositorio = repositorio;
+        this.asignaciones = asignaciones;
+    }
+
+    // Ids de lecciones que el docente ya dejó disponibles para el curso
+    private Set<Long> idsDisponibles() {
+        String hoy = LocalDate.now().toString();
+        return asignaciones.findAll().stream()
+                .filter(a -> a.getDisponibleDesde() != null
+                        && a.getDisponibleDesde().compareTo(hoy) <= 0)
+                .map(Asignacion::getContenidoId)
+                .collect(Collectors.toSet());
     }
 
     @GetMapping
@@ -58,8 +75,11 @@ public class ContenidoController {
                     List.of(EstadoContenido.AUTORIZADO, EstadoContenido.PUBLICADO),
                     auth.getName());
         }
-        // El estudiante ve solo lo publicado, sin respuestas correctas ni explicaciones
+        // El estudiante ve solo lo publicado y asignado por el docente,
+        // sin respuestas correctas ni explicaciones
+        Set<Long> disponibles = idsDisponibles();
         return repositorio.findByEstado(EstadoContenido.PUBLICADO).stream()
+                .filter(c -> disponibles.contains(c.getId()))
                 .map(Contenido::copiaSinRespuesta)
                 .toList();
     }
@@ -148,7 +168,8 @@ public class ContenidoController {
     @PostMapping("/{id}/responder")
     public ResponseEntity<?> responder(@PathVariable Long id, @RequestBody RespuestaRequest d) {
         Contenido c = repositorio.findById(id).orElse(null);
-        if (c == null || c.getEstado() != EstadoContenido.PUBLICADO) {
+        if (c == null || c.getEstado() != EstadoContenido.PUBLICADO
+                || !idsDisponibles().contains(c.getId())) {
             return error(HttpStatus.NOT_FOUND, "Contenido no disponible");
         }
         if (d.opcion() == null || !LETRAS.contains(d.opcion())) {
@@ -232,7 +253,8 @@ public class ContenidoController {
 
         boolean esUtp = tieneRol(auth, "utp");
         boolean esAutor = c.getAutorCorreo().equals(auth.getName());
-        boolean publicado = c.getEstado() == EstadoContenido.PUBLICADO;
+        boolean publicado = c.getEstado() == EstadoContenido.PUBLICADO
+                && (!tieneRol(auth, "estudiante") || idsDisponibles().contains(c.getId()));
         boolean autorizado = c.getEstado() == EstadoContenido.AUTORIZADO;
 
         boolean permitido = esUtp || publicado

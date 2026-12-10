@@ -27,6 +27,7 @@ public class SecurityConfig {
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(a -> a
                 .requestMatchers("/api/auth/**", "/api/salud").permitAll()
+                .requestMatchers("/api/asignaciones/**").hasRole("docente")
                 .requestMatchers(HttpMethod.POST, "/api/contenidos").hasAnyRole("docente", "utp")
                 .requestMatchers(HttpMethod.POST, "/api/contenidos/*/archivo").hasAnyRole("docente", "utp")
                 .requestMatchers(HttpMethod.POST, "/api/contenidos/*/responder").hasRole("estudiante")
