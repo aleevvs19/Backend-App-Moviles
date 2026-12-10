@@ -2,9 +2,11 @@ package cl.duoc.mpazpro.controller;
 
 import cl.duoc.mpazpro.dto.CambioEstadoRequest;
 import cl.duoc.mpazpro.dto.ContenidoRequest;
+import cl.duoc.mpazpro.dto.PreguntaRequest;
 import cl.duoc.mpazpro.dto.RespuestaRequest;
 import cl.duoc.mpazpro.model.Contenido;
 import cl.duoc.mpazpro.model.EstadoContenido;
+import cl.duoc.mpazpro.model.Pregunta;
 import cl.duoc.mpazpro.repository.ContenidoRepository;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.HttpHeaders;
@@ -21,6 +23,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -34,6 +37,8 @@ public class ContenidoController {
             Set.of("lenguaje", "matematica", "ciencias", "historia");
 
     private static final Set<String> LETRAS = Set.of("A", "B", "C");
+
+    private static final int MAX_PREGUNTAS = 10;
 
     private static final Path CARPETA_ARCHIVOS = Path.of("uploads");
 
@@ -53,7 +58,7 @@ public class ContenidoController {
                     List.of(EstadoContenido.AUTORIZADO, EstadoContenido.PUBLICADO),
                     auth.getName());
         }
-        // El estudiante ve solo lo publicado y nunca la respuesta correcta
+        // El estudiante ve solo lo publicado, sin respuestas correctas ni explicaciones
         return repositorio.findByEstado(EstadoContenido.PUBLICADO).stream()
                 .map(Contenido::copiaSinRespuesta)
                 .toList();
@@ -138,7 +143,7 @@ public class ContenidoController {
         return ResponseEntity.ok(repositorio.save(c));
     }
 
-    // ---------- Evaluación: el servidor corrige ----------
+    // ---------- Evaluación: el servidor corrige pregunta por pregunta ----------
 
     @PostMapping("/{id}/responder")
     public ResponseEntity<?> responder(@PathVariable Long id, @RequestBody RespuestaRequest d) {
@@ -146,17 +151,30 @@ public class ContenidoController {
         if (c == null || c.getEstado() != EstadoContenido.PUBLICADO) {
             return error(HttpStatus.NOT_FOUND, "Contenido no disponible");
         }
-        if (c.getRespuestaCorrecta() == null) {
-            return error(HttpStatus.CONFLICT, "Este contenido no tiene evaluación");
-        }
         if (d.opcion() == null || !LETRAS.contains(d.opcion())) {
             return error(HttpStatus.BAD_REQUEST, "La opción debe ser A, B o C");
         }
 
-        boolean correcta = c.getRespuestaCorrecta().equals(d.opcion());
+        Pregunta pregunta = null;
+        if (d.preguntaId() != null) {
+            pregunta = c.getPreguntas().stream()
+                    .filter(p -> d.preguntaId().equals(p.getId()))
+                    .findFirst()
+                    .orElse(null);
+            if (pregunta == null) {
+                return error(HttpStatus.NOT_FOUND, "Pregunta no encontrada");
+            }
+        } else if (!c.getPreguntas().isEmpty()) {
+            pregunta = c.getPreguntas().get(0);
+        } else {
+            return error(HttpStatus.CONFLICT, "Este contenido no tiene evaluación");
+        }
+
+        boolean correcta = pregunta.getRespuestaCorrecta().equals(d.opcion());
         return ResponseEntity.ok(Map.of(
                 "correcta", correcta,
-                "respuestaCorrecta", c.getRespuestaCorrecta()
+                "respuestaCorrecta", pregunta.getRespuestaCorrecta(),
+                "explicacion", pregunta.getExplicacion() == null ? "" : pregunta.getExplicacion()
         ));
     }
 
@@ -235,15 +253,34 @@ public class ContenidoController {
                 .body(new FileSystemResource(ruta));
     }
 
-    // ---------- Validación y utilidades ----------
+    // ---------- Validación y construcción de la lección ----------
 
     private String validar(ContenidoRequest d) {
         if (d.asignaturaId() == null || !ASIGNATURAS.contains(d.asignaturaId())
                 || vacio(d.unidad()) || vacio(d.descripcionOA()) || vacio(d.explicacion())
-                || vacio(d.tituloActividad()) || vacio(d.pregunta())) {
+                || vacio(d.tituloActividad())) {
             return "Faltan datos obligatorios del contenido";
         }
 
+        // Formato nuevo: lista de preguntas
+        if (d.preguntas() != null && !d.preguntas().isEmpty()) {
+            if (d.preguntas().size() > MAX_PREGUNTAS) {
+                return "Máximo " + MAX_PREGUNTAS + " preguntas por contenido";
+            }
+            int numero = 1;
+            for (PreguntaRequest p : d.preguntas()) {
+                String problema = validarPregunta(p, numero++);
+                if (problema != null) {
+                    return problema;
+                }
+            }
+            return null;
+        }
+
+        // Formato anterior: una sola pregunta, con alternativas opcionales
+        if (vacio(d.pregunta())) {
+            return "Faltan datos obligatorios del contenido";
+        }
         boolean traeAlternativas = !vacio(d.opcionA()) || !vacio(d.opcionB())
                 || !vacio(d.opcionC()) || !vacio(d.respuestaCorrecta());
         if (traeAlternativas) {
@@ -257,6 +294,19 @@ public class ContenidoController {
         return null;
     }
 
+    private String validarPregunta(PreguntaRequest p, int numero) {
+        if (p == null || vacio(p.texto())) {
+            return "La pregunta " + numero + " no tiene texto";
+        }
+        if (vacio(p.opcionA()) || vacio(p.opcionB()) || vacio(p.opcionC())) {
+            return "La pregunta " + numero + " necesita las tres alternativas";
+        }
+        if (p.respuestaCorrecta() == null || !LETRAS.contains(p.respuestaCorrecta())) {
+            return "La pregunta " + numero + " necesita una respuesta correcta (A, B o C)";
+        }
+        return null;
+    }
+
     private void aplicarDatos(Contenido c, ContenidoRequest d) {
         c.setAsignaturaId(d.asignaturaId());
         c.setUnidad(d.unidad().trim());
@@ -264,20 +314,58 @@ public class ContenidoController {
         c.setDescripcionOA(d.descripcionOA().trim());
         c.setExplicacion(d.explicacion().trim());
         c.setTituloActividad(d.tituloActividad().trim());
-        c.setPregunta(d.pregunta().trim());
 
-        if (vacio(d.opcionA())) {
+        List<Pregunta> nuevas = construirPreguntas(d);
+
+        // Se reutiliza la misma lista para que Hibernate borre las preguntas antiguas
+        c.getPreguntas().clear();
+        c.getPreguntas().addAll(nuevas);
+
+        if (nuevas.isEmpty()) {
+            c.setPregunta(d.pregunta().trim());
             c.setOpcionA(null);
             c.setOpcionB(null);
             c.setOpcionC(null);
             c.setRespuestaCorrecta(null);
         } else {
-            c.setOpcionA(d.opcionA().trim());
-            c.setOpcionB(d.opcionB().trim());
-            c.setOpcionC(d.opcionC().trim());
-            c.setRespuestaCorrecta(d.respuestaCorrecta());
+            Pregunta primera = nuevas.get(0);
+            c.setPregunta(vacio(d.pregunta()) ? primera.getTexto() : d.pregunta().trim());
+            c.setOpcionA(primera.getOpcionA());
+            c.setOpcionB(primera.getOpcionB());
+            c.setOpcionC(primera.getOpcionC());
+            c.setRespuestaCorrecta(primera.getRespuestaCorrecta());
         }
     }
+
+    private List<Pregunta> construirPreguntas(ContenidoRequest d) {
+        List<Pregunta> lista = new ArrayList<>();
+
+        if (d.preguntas() != null && !d.preguntas().isEmpty()) {
+            int orden = 1;
+            for (PreguntaRequest r : d.preguntas()) {
+                lista.add(crearPregunta(r, orden++));
+            }
+        } else if (!vacio(d.opcionA())) {
+            lista.add(crearPregunta(new PreguntaRequest(
+                    d.pregunta(), d.opcionA(), d.opcionB(), d.opcionC(),
+                    d.respuestaCorrecta(), null), 1));
+        }
+        return lista;
+    }
+
+    private Pregunta crearPregunta(PreguntaRequest r, int orden) {
+        Pregunta p = new Pregunta();
+        p.setOrden(orden);
+        p.setTexto(r.texto().trim());
+        p.setOpcionA(r.opcionA().trim());
+        p.setOpcionB(r.opcionB().trim());
+        p.setOpcionC(r.opcionC().trim());
+        p.setRespuestaCorrecta(r.respuestaCorrecta());
+        p.setExplicacion(vacio(r.explicacion()) ? null : r.explicacion().trim());
+        return p;
+    }
+
+    // ---------- Utilidades ----------
 
     private String extension(String nombre) {
         if (nombre == null) {

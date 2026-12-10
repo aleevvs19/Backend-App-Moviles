@@ -2,6 +2,9 @@ package cl.duoc.mpazpro.model;
 
 import jakarta.persistence.*;
 
+import java.util.ArrayList;
+import java.util.List;
+
 @Entity
 @Table(name = "contenidos")
 public class Contenido {
@@ -50,7 +53,7 @@ public class Contenido {
     private String archivoTipo;
     private String archivoRuta;
 
-    // Evaluación: tres alternativas y la correcta (A, B o C)
+    // Primera pregunta (compatibilidad con la app anterior)
     @Column(length = 300)
     private String opcionA;
 
@@ -63,9 +66,15 @@ public class Contenido {
     @Column(length = 1)
     private String respuestaCorrecta;
 
+    // Lección con varias preguntas
+    @OneToMany(cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
+    @JoinColumn(name = "contenido_id")
+    @OrderBy("orden ASC")
+    private List<Pregunta> preguntas = new ArrayList<>();
+
     public Contenido() {}
 
-    /** Copia para estudiantes: igual al contenido pero sin la respuesta correcta. */
+    /** Copia para estudiantes: igual al contenido pero sin respuestas correctas ni explicaciones. */
     public Contenido copiaSinRespuesta() {
         Contenido c = new Contenido();
         c.id = id;
@@ -88,6 +97,10 @@ public class Contenido {
         c.opcionB = opcionB;
         c.opcionC = opcionC;
         c.respuestaCorrecta = null;
+        c.preguntas = new ArrayList<>();
+        for (Pregunta p : preguntas) {
+            c.preguntas.add(p.copiaSinRespuesta());
+        }
         return c;
     }
 
@@ -150,4 +163,7 @@ public class Contenido {
 
     public String getRespuestaCorrecta() { return respuestaCorrecta; }
     public void setRespuestaCorrecta(String respuestaCorrecta) { this.respuestaCorrecta = respuestaCorrecta; }
+
+    public List<Pregunta> getPreguntas() { return preguntas; }
+    public void setPreguntas(List<Pregunta> preguntas) { this.preguntas = preguntas; }
 }

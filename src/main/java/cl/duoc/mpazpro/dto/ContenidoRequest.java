@@ -1,5 +1,7 @@
 package cl.duoc.mpazpro.dto;
 
+import java.util.List;
+
 public record ContenidoRequest(
         String asignaturaId,
         String unidad,
@@ -11,5 +13,6 @@ public record ContenidoRequest(
         String opcionA,
         String opcionB,
         String opcionC,
-        String respuestaCorrecta
+        String respuestaCorrecta,
+        List<PreguntaRequest> preguntas
 ) {}
